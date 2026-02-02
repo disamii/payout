@@ -1,15 +1,4 @@
 "use strict";
-var __assign = (this && this.__assign) || function () {
-    __assign = Object.assign || function(t) {
-        for (var s, i = 1, n = arguments.length; i < n; i++) {
-            s = arguments[i];
-            for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p))
-                t[p] = s[p];
-        }
-        return t;
-    };
-    return __assign.apply(this, arguments);
-};
 var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
     return new (P || (P = Promise))(function (resolve, reject) {
@@ -49,185 +38,169 @@ var __generator = (this && this.__generator) || function (thisArg, body) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getWalletAnalytics = getWalletAnalytics;
 var node_fetch_1 = require("node-fetch");
-// interface WalletAnalytics {
-//   totalPayouts: number;
-//   numberOfPayouts: number;
-//   largestPayout: number;
-//   averagePayout: number;
-//   latestPayout: { value: number; timestamp: Date } | null;
-//   walletBalance: number;
-//   totalPayoutsUSD: number;
-//   largestPayoutUSD: number;
-//   averagePayoutUSD: number;
-//   latestPayoutUSD: number | null;
-//   walletBalanceUSD: number;
-// }
 var ETHERSCAN_API_KEY = "8758EDNY2R77JQQE2Z1AGAS8JKKDNU16PK";
 var ETHERSCAN_API_BASE = "https://api.etherscan.io/v2/api";
 var CHAIN_ID = "1";
 function weiToEth(wei) {
-    if (!wei)
-        return 0;
-    return Number(wei) / 1e18;
+    return wei ? Number(wei) / 1e18 : 0;
 }
-function getEthUsdPrice() {
+// --- Historical ETH price cache (per day) ---
+var historicalPriceCache = {};
+function getEthUsdPriceAt(timestamp) {
     return __awaiter(this, void 0, void 0, function () {
-        var url, res, data;
-        return __generator(this, function (_a) {
-            switch (_a.label) {
+        var date, day, month, year, cacheKey, url, res, json, price;
+        var _a, _b;
+        return __generator(this, function (_c) {
+            switch (_c.label) {
                 case 0:
-                    url = "".concat(ETHERSCAN_API_BASE, "?module=stats&action=ethprice&chainid=").concat(CHAIN_ID, "&apikey=").concat(ETHERSCAN_API_KEY);
+                    date = new Date(timestamp * 1000);
+                    day = String(date.getUTCDate()).padStart(2, "0");
+                    month = String(date.getUTCMonth() + 1).padStart(2, "0");
+                    year = date.getUTCFullYear();
+                    cacheKey = "".concat(day, "-").concat(month, "-").concat(year);
+                    if (historicalPriceCache[cacheKey])
+                        return [2 /*return*/, historicalPriceCache[cacheKey]];
+                    url = "https://api.coingecko.com/api/v3/coins/ethereum/history?date=".concat(day, "-").concat(month, "-").concat(year);
                     return [4 /*yield*/, (0, node_fetch_1.default)(url)];
                 case 1:
-                    res = _a.sent();
-                    if (!res.ok) {
-                        throw new Error("Etherscan price HTTP error ".concat(res.status));
-                    }
+                    res = _c.sent();
                     return [4 /*yield*/, res.json()];
                 case 2:
-                    data = (_a.sent());
-                    if (data.status !== "1") {
-                        throw new Error("Invalid ETH price response: ".concat(JSON.stringify(data)));
-                    }
-                    return [2 /*return*/, Number(data.result.ethusd)];
+                    json = _c.sent();
+                    price = ((_b = (_a = json === null || json === void 0 ? void 0 : json.market_data) === null || _a === void 0 ? void 0 : _a.current_price) === null || _b === void 0 ? void 0 : _b.usd) &&
+                        typeof json.market_data.current_price.usd === "number"
+                        ? json.market_data.current_price.usd
+                        : 0;
+                    historicalPriceCache[cacheKey] = price;
+                    return [2 /*return*/, price];
             }
         });
     });
 }
-function getTransactions(address) {
+// --- Etherscan helpers ---
+function getAllTransactions(address) {
     return __awaiter(this, void 0, void 0, function () {
-        var url, response, data;
+        var allTxs, page, offset, maxCalls, calls, url, res, data;
         return __generator(this, function (_a) {
             switch (_a.label) {
                 case 0:
-                    url = "".concat(ETHERSCAN_API_BASE, "?module=account&action=txlist\n&address=").concat(address, "\n&startblock=0\n&endblock=99999999\n&page=1\n&offset=10000\n&sort=desc\n&chainid=").concat(CHAIN_ID, "\n&apikey=").concat(ETHERSCAN_API_KEY);
-                    return [4 /*yield*/, (0, node_fetch_1.default)(url)];
+                    allTxs = [];
+                    page = 1;
+                    offset = 10000;
+                    maxCalls = 100000;
+                    calls = 0;
+                    _a.label = 1;
                 case 1:
-                    response = _a.sent();
-                    return [4 /*yield*/, response.json()];
+                    if (!(calls < maxCalls)) return [3 /*break*/, 5];
+                    url = "".concat(ETHERSCAN_API_BASE, "?module=account&action=txlist&address=").concat(address, "&startblock=0&endblock=99999999&page=").concat(page, "&offset=").concat(offset, "&sort=desc&chainid=").concat(CHAIN_ID, "&apikey=").concat(ETHERSCAN_API_KEY);
+                    return [4 /*yield*/, (0, node_fetch_1.default)(url)];
                 case 2:
+                    res = _a.sent();
+                    return [4 /*yield*/, res.json()];
+                case 3:
                     data = (_a.sent());
-                    // console.log("Raw transactions response:", JSON.stringify(data, null, 2));
-                    if (data.status !== "1")
-                        return [2 /*return*/, []];
-                    return [2 /*return*/, data.result];
+                    calls++;
+                    if (data.status !== "1" || data.result.length === 0)
+                        return [3 /*break*/, 5];
+                    allTxs.push.apply(allTxs, data.result);
+                    if (data.result.length < offset)
+                        return [3 /*break*/, 5];
+                    page++;
+                    return [4 /*yield*/, new Promise(function (r) { return setTimeout(r, 350); })];
+                case 4:
+                    _a.sent();
+                    return [3 /*break*/, 1];
+                case 5: return [2 /*return*/, allTxs];
             }
         });
     });
 }
-// Get ETH balance for a wallet
-function getWalletBalance(address) {
-    return __awaiter(this, void 0, void 0, function () {
-        var url, response, data;
-        return __generator(this, function (_a) {
-            switch (_a.label) {
-                case 0:
-                    url = "".concat(ETHERSCAN_API_BASE, "?module=account&action=balance&address=").concat(address, "&tag=latest&chainid=").concat(CHAIN_ID, "&apikey=").concat(ETHERSCAN_API_KEY);
-                    return [4 /*yield*/, (0, node_fetch_1.default)(url)];
-                case 1:
-                    response = _a.sent();
-                    return [4 /*yield*/, response.json()];
-                case 2:
-                    data = (_a.sent());
-                    console.log("Raw balance response:", JSON.stringify(data, null, 2));
-                    return [2 /*return*/, weiToEth(data.result)];
-            }
-        });
-    });
-}
-// Compute analytics with USD, now accepts a time range
+// --- Wallet analytics with historical USD (fast version) ---
 function getWalletAnalytics(walletAddress_1) {
     return __awaiter(this, arguments, void 0, function (walletAddress, range) {
-        // Helper function to convert Unix timestamp → human-readable string
-        function formatTimestamp(ts) {
-            var date = new Date(Number(ts) * 1000);
-            return date.toLocaleString(undefined, {
-                year: "numeric",
-                month: "short",
-                day: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-                hour12: false,
-            });
-        }
-        var _a, transactions, walletBalance, ethUsdPrice, now, cutoff, outgoingTxs, outgoingTxsSorted, latestTx_1, totalPayouts, numberOfPayouts, largestPayout, averagePayout, latestTx, latestPayout;
+        var transactions, now, cutoff, outgoing, uniqueDays, outgoingTxsSorted, latestTx, totalPayouts, totalPayoutsUSD, largestPayoutUSD, mostRecentPayoutUSD, _i, outgoing_1, tx, ethValue, ethPrice, usdValue, numberOfPayouts, averagePayoutUSD;
         if (range === void 0) { range = "all"; }
-        return __generator(this, function (_b) {
-            switch (_b.label) {
-                case 0: return [4 /*yield*/, Promise.all([
-                        getTransactions(walletAddress),
-                        getWalletBalance(walletAddress),
-                        getEthUsdPrice(),
-                    ])];
+        return __generator(this, function (_a) {
+            switch (_a.label) {
+                case 0: return [4 /*yield*/, getAllTransactions(walletAddress)];
                 case 1:
-                    _a = _b.sent(), transactions = _a[0], walletBalance = _a[1], ethUsdPrice = _a[2];
+                    transactions = _a.sent();
                     now = Date.now();
-                    cutoff = 0;
-                    switch (range) {
-                        case "24h":
-                            cutoff = now - 24 * 60 * 60 * 1000;
-                            break;
-                        case "7d":
-                            cutoff = now - 7 * 24 * 60 * 60 * 1000;
-                            break;
-                        case "1m":
-                            cutoff = now - 30 * 24 * 60 * 60 * 1000;
-                            break;
-                        case "all":
-                            cutoff = 0;
-                            break;
-                    }
-                    outgoingTxs = transactions
-                        .filter(function (tx) {
+                    cutoff = range === "24h"
+                        ? now - 864e5
+                        : range === "7d"
+                            ? now - 7 * 864e5
+                            : range === "1m"
+                                ? now - 30 * 864e5
+                                : 0;
+                    outgoing = transactions.filter(function (tx) {
                         return tx.from.toLowerCase() === walletAddress.toLowerCase() &&
-                            tx.isError === "0";
-                    })
-                        .filter(function (tx) { return new Date(parseInt(tx.timeStamp) * 1000).getTime() >= cutoff; });
-                    console.log("\nTime range selected: ".concat(range));
-                    console.log("Number of outgoing transactions in this range: ".concat(outgoingTxs.length));
-                    outgoingTxsSorted = outgoingTxs.sort(function (a, b) { return parseInt(b.timeStamp) - parseInt(a.timeStamp); });
-                    if (outgoingTxsSorted.length > 0) {
-                        latestTx_1 = outgoingTxsSorted[0];
-                        console.log("Latest transaction in this range:");
-                        console.log(__assign(__assign({}, latestTx_1), { humanReadableTime: formatTimestamp(latestTx_1.timeStamp) }));
-                    }
-                    totalPayouts = outgoingTxsSorted.reduce(function (sum, tx) { return sum + weiToEth(tx.value); }, 0);
-                    numberOfPayouts = outgoingTxsSorted.length;
-                    largestPayout = outgoingTxsSorted.length
-                        ? Math.max.apply(Math, outgoingTxsSorted.map(function (tx) { return weiToEth(tx.value); })) : 0;
-                    averagePayout = numberOfPayouts ? totalPayouts / numberOfPayouts : 0;
+                            tx.isError === "0" &&
+                            Number(tx.timeStamp) * 1000 >= cutoff;
+                    });
+                    uniqueDays = Array.from(new Set(outgoing.map(function (tx) {
+                        var d = new Date(Number(tx.timeStamp) * 1000);
+                        return "".concat(d.getUTCFullYear(), "-").concat(d.getUTCMonth(), "-").concat(d.getUTCDate());
+                    })));
+                    // Fetch all prices in parallel
+                    return [4 /*yield*/, Promise.all(uniqueDays.map(function (day) {
+                            // Convert back to timestamp for getEthUsdPriceAt
+                            var _a = day.split("-").map(Number), year = _a[0], month = _a[1], date = _a[2];
+                            var ts = Date.UTC(year, month, date) / 1000;
+                            return getEthUsdPriceAt(ts);
+                        }))];
+                case 2:
+                    // Fetch all prices in parallel
+                    _a.sent();
+                    outgoingTxsSorted = outgoing.sort(function (a, b) { return Number(b.timeStamp) - Number(a.timeStamp); });
                     latestTx = outgoingTxsSorted.find(function (tx) { return weiToEth(tx.value) > 0; }) || null;
-                    latestPayout = latestTx
-                        ? {
-                            value: weiToEth(latestTx.value),
-                            timestamp: new Date(parseInt(latestTx.timeStamp) * 1000),
-                            humanReadable: formatTimestamp(latestTx.timeStamp),
-                        }
-                        : null;
+                    totalPayouts = 0;
+                    totalPayoutsUSD = 0;
+                    largestPayoutUSD = 0;
+                    mostRecentPayoutUSD = null;
+                    _i = 0, outgoing_1 = outgoing;
+                    _a.label = 3;
+                case 3:
+                    if (!(_i < outgoing_1.length)) return [3 /*break*/, 6];
+                    tx = outgoing_1[_i];
+                    ethValue = weiToEth(tx.value);
+                    return [4 /*yield*/, getEthUsdPriceAt(Number(tx.timeStamp))];
+                case 4:
+                    ethPrice = _a.sent();
+                    usdValue = ethValue * ethPrice;
+                    totalPayouts += ethValue;
+                    totalPayoutsUSD += usdValue;
+                    if (usdValue > largestPayoutUSD)
+                        largestPayoutUSD = usdValue;
+                    if (latestTx && tx.hash === latestTx.hash)
+                        mostRecentPayoutUSD = usdValue;
+                    _a.label = 5;
+                case 5:
+                    _i++;
+                    return [3 /*break*/, 3];
+                case 6:
+                    numberOfPayouts = outgoing.length;
+                    averagePayoutUSD = numberOfPayouts
+                        ? totalPayoutsUSD / numberOfPayouts
+                        : 0;
                     return [2 /*return*/, {
                             totalPayouts: totalPayouts,
                             numberOfPayouts: numberOfPayouts,
-                            // largestPayout,
-                            // averagePayout,
                             mostRecentPayout: latestTx
                                 ? {
                                     amount: weiToEth(latestTx.value),
-                                    timestamp: new Date(parseInt(latestTx.timeStamp) * 1000),
+                                    timestamp: new Date(Number(latestTx.timeStamp) * 1000),
                                 }
                                 : null,
-                            totalPayoutsUSD: totalPayouts * ethUsdPrice,
-                            largestPayoutUSD: largestPayout * ethUsdPrice,
-                            averagePayoutUSD: averagePayout * ethUsdPrice,
-                            mostRecentPayoutUSD: latestTx
-                                ? weiToEth(latestTx.value) * ethUsdPrice
-                                : null,
+                            totalPayoutsUSD: totalPayoutsUSD,
+                            largestPayoutUSD: largestPayoutUSD,
+                            averagePayoutUSD: averagePayoutUSD,
+                            mostRecentPayoutUSD: mostRecentPayoutUSD,
                         }];
             }
         });
     });
 }
-// Example usage
 (function () { return __awaiter(void 0, void 0, void 0, function () {
     var walletAddress, analytics24h, analytics7d, analytics1m, analyticsAll;
     return __generator(this, function (_a) {
